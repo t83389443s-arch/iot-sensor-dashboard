@@ -1,92 +1,123 @@
 import { useState, useEffect } from 'react';
 import { db } from './firebase';
-import { collection, addDoc, getDocs, deleteDoc, doc } from 'firebase/firestore';
+import { collection, addDoc, onSnapshot, query, orderBy, limit, serverTimestamp } from 'firebase/firestore';
 
 function App() {
-  const [taskInput, setTaskInput] = useState('');
-  const [tasks, setTasks] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [errorMsg, setErrorMsg] = useState('');
+  const [readings, setReadings] = useState([]);
+  const [simulating, setSimulating] = useState(false);
 
-  const tasksCollectionRef = collection(db, 'tasks');
+  const sensorCollectionRef = collection(db, 'sensor_readings');
 
-  const getTasks = async () => {
-    try {
-      const data = await getDocs(tasksCollectionRef);
-      setTasks(data.docs.map((doc) => ({ ...doc.data(), id: doc.id })));
-      setErrorMsg('');
-    } catch (err) {
-      setErrorMsg('ስህተት: ' + err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  // 1. Real-time Listener (ያለ Refresh ዳታውን በቀጥታ ከ Firebase መቀበል)
   useEffect(() => {
-    getTasks();
+    const q = query(sensorCollectionRef, orderBy('timestamp', 'desc'), limit(8));
+    const unsubscribe = onSnapshot(q, (snapshot) => {
+      const liveData = snapshot.docs.map((doc) => ({
+        id: doc.id,
+        ...doc.data()
+      }));
+      setReadings(liveData);
+    });
+
+    return () => unsubscribe();
   }, []);
 
-  const addTask = async (e) => {
-    e.preventDefault();
-    if (!taskInput.trim()) return;
+  // 2. ሃርድዌር (ESP32/Quadcopter) ዳታ ሲልክ የሚመስል ሙከራ (Simulate Sensor)
+  const sendSimulatedData = async () => {
+    setSimulating(true);
+    const randomHeartRate = Math.floor(Math.random() * (115 - 65 + 1)) + 65; // 65 - 115 BPM
+    const randomTemp = (Math.random() * (38.5 - 36.2) + 36.2).toFixed(1);    // 36.2 - 38.5 °C
+    const randomBattery = Math.floor(Math.random() * (100 - 70 + 1)) + 70;   // 70 - 100 %
 
-    try {
-      await addDoc(tasksCollectionRef, { text: taskInput });
-      setTaskInput('');
-      getTasks();
-    } catch (err) {
-      setErrorMsg('ማስቀመጥ አልተቻለም: ' + err.message);
-    }
+    await addDoc(sensorCollectionRef, {
+      heartRate: randomHeartRate,
+      temperature: Number(randomTemp),
+      battery: randomBattery,
+      timestamp: serverTimestamp()
+    });
+    setSimulating(false);
   };
 
-  const deleteTask = async (id) => {
-    try {
-      const taskDoc = doc(db, 'tasks', id);
-      await deleteDoc(taskDoc);
-      getTasks();
-    } catch (err) {
-      setErrorMsg('ማጥፋት አልተቻለም: ' + err.message);
-    }
-  };
+  const latest = readings[0] || { heartRate: '--', temperature: '--', battery: '--' };
+  const isAlert = latest.heartRate > 100 || latest.temperature > 37.8;
 
   return (
-    <div style={{ maxWidth: '450px', margin: '40px auto', fontFamily: 'sans-serif', padding: '20px', border: '1px solid #cbd5e1', borderRadius: '12px', boxShadow: '0 4px 12px rgba(0,0,0,0.08)' }}>
-      <h2 style={{ textAlign: 'center', color: '#0f172a' }}>☁️ Full-Stack Cloud Tasks</h2>
-      <p style={{ textAlign: 'center', color: '#64748b', fontSize: '14px', marginBottom: '20px' }}>
-        React + Firebase Firestore Database
-      </p>
-
-      <form onSubmit={addTask} style={{ display: 'flex', gap: '8px', marginBottom: '20px' }}>
-        <input
-          type="text"
-          value={taskInput}
-          onChange={(e) => setTaskInput(e.target.value)}
-          placeholder="አዲስ ስራ ወደ Cloud ይመዝግቡ..."
-          style={{ flex: 1, padding: '10px', borderRadius: '6px', border: '1px solid #94a3b8' }}
-        />
-        <button type="submit" style={{ padding: '10px 16px', backgroundColor: '#2563eb', color: '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontWeight: 'bold' }}>
-          አስቀምጥ
+    <div style={{ maxWidth: '750px', margin: '30px auto', fontFamily: 'Segoe UI, sans-serif', padding: '20px', backgroundColor: '#0f172a', color: '#f8fafc', borderRadius: '16px', boxShadow: '0 10px 25px rgba(0,0,0,0.3)' }}>
+      
+      {/* Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #334155', paddingBottom: '15px', marginBottom: '20px', flexWrap: 'wrap', gap: '10px' }}>
+        <div>
+          <h2 style={{ margin: 0, color: '#38bdf8' }}>📡 Engineering IoT Telemetry Dashboard</h2>
+          <p style={{ margin: '4px 0 0', color: '#94a3b8', fontSize: '13px' }}>
+            Real-Time Cardio & System Monitoring (React + Firebase Firestore)
+          </p>
+        </div>
+        <button
+          onClick={sendSimulatedData}
+          disabled={simulating}
+          style={{ padding: '10px 16px', backgroundColor: '#10b981', color: '#0f172a', border: 'none', borderRadius: '8px', fontWeight: 'bold', cursor: 'pointer' }}
+        >
+          {simulating ? 'በመላክ ላይ...' : '⚡ Simulate Sensor Data'}
         </button>
-      </form>
+      </div>
 
-      {errorMsg && (
-        <p style={{ color: 'red', textAlign: 'center', fontSize: '13px', marginBottom: '10px' }}>{errorMsg}</p>
+      {/* Warning Banner if High Reading */}
+      {isAlert && (
+        <div style={{ backgroundColor: 'rgba(239, 68, 68, 0.2)', border: '1px solid #ef4444', color: '#fca5a5', padding: '12px', borderRadius: '8px', marginBottom: '20px', fontWeight: 'bold', textAlign: 'center' }}>
+          ⚠️ ማንቂያ (Alert): ከፍተኛ የልብ ምት ወይም የሙቀት መጠን ተመዝግቧል!
+        </div>
       )}
 
-      {loading ? (
-        <p style={{ textAlign: 'center', color: '#2563eb' }}>ከዳታቤዝ በማምጣት ላይ...</p>
-      ) : (
-        <ul style={{ listStyle: 'none', padding: 0 }}>
-          {tasks.map((task) => (
-            <li key={task.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px', marginBottom: '8px', backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '6px' }}>
-              <span>{task.text}</span>
-              <button onClick={() => deleteTask(task.id)} style={{ backgroundColor: '#ef4444', color: '#fff', border: 'none', padding: '5px 10px', borderRadius: '4px', cursor: 'pointer' }}>
-                አጥፋ
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
+      {/* Live Metric Cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '15px', marginBottom: '25px' }}>
+        <div style={{ backgroundColor: '#1e293b', padding: '20px', borderRadius: '12px', borderLeft: '4px solid #f43f5e' }}>
+          <span style={{ color: '#94a3b8', fontSize: '13px' }}>የልብ ምት (Heart Rate)</span>
+          <h1 style={{ margin: '8px 0 0', fontSize: '32px', color: '#f43f5e' }}>{latest.heartRate} <small style={{ fontSize: '16px' }}>BPM</small></h1>
+        </div>
+
+        <div style={{ backgroundColor: '#1e293b', padding: '20px', borderRadius: '12px', borderLeft: '4px solid #f59e0b' }}>
+          <span style={{ color: '#94a3b8', fontSize: '13px' }}>የሰውነት ሙቀት (Temperature)</span>
+          <h1 style={{ margin: '8px 0 0', fontSize: '32px', color: '#f59e0b' }}>{latest.temperature} <small style={{ fontSize: '16px' }}>°C</small></h1>
+        </div>
+
+        <div style={{ backgroundColor: '#1e293b', padding: '20px', borderRadius: '12px', borderLeft: '4px solid #38bdf8' }}>
+          <span style={{ color: '#94a3b8', fontSize: '13px' }}>የድሮን ባትሪ (Drone Battery)</span>
+          <h1 style={{ margin: '8px 0 0', fontSize: '32px', color: '#38bdf8' }}>{latest.battery} <small style={{ fontSize: '16px' }}>%</small></h1>
+        </div>
+      </div>
+
+      {/* Recent Logs Table */}
+      <h4 style={{ color: '#cbd5e1', marginBottom: '10px' }}>የቅርብ ጊዜ የሴንሰር መረጃዎች (Live Cloud Logs)</h4>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: '14px' }}>
+          <thead>
+            <tr style={{ backgroundColor: '#1e293b', color: '#38bdf8' }}>
+              <th style={{ padding: '10px' }}>#</th>
+              <th style={{ padding: '10px' }}>Heart Rate (BPM)</th>
+              <th style={{ padding: '10px' }}>Temperature (°C)</th>
+              <th style={{ padding: '10px' }}>Battery (%)</th>
+              <th style={{ padding: '10px' }}>Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {readings.map((item, index) => (
+              <tr key={item.id} style={{ borderBottom: '1px solid #334155' }}>
+                <td style={{ padding: '10px', color: '#94a3b8' }}>{index + 1}</td>
+                <td style={{ padding: '10px', fontWeight: 'bold' }}>{item.heartRate} BPM</td>
+                <td style={{ padding: '10px' }}>{item.temperature} °C</td>
+                <td style={{ padding: '10px' }}>{item.battery}%</td>
+                <td style={{ padding: '10px' }}>
+                  {item.heartRate > 100 || item.temperature > 37.8 ? (
+                    <span style={{ color: '#f87171', fontWeight: 'bold' }}>High / Alert</span>
+                  ) : (
+                    <span style={{ color: '#34d399' }}>Normal</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }
